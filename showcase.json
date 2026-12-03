@@ -7,6 +7,7 @@
   "stage": "product",
   "year": 2026,
   "repo": "https://github.com/Soleone/yap",
+  "live": "https://yap.soleone.xyz",
   "brand": { "icon": "public/favicon.svg" },
   "media": {
     "motion": "docs/media/demo.webp",

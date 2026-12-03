@@ -2,6 +2,8 @@
 
 Listen to selected text, files, or terminal output, and replay anything Yap has read. Yap is a Windows tray app that turns text into speech on your computer.
 
+[Try it in your browser](https://yap.soleone.xyz)
+
 ![Yap browser replay: play a read from the library and follow its highlighted subtitles](docs/media/demo.webp)
 
 ## Get Yap
