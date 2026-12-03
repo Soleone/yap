@@ -50,7 +50,8 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-:root {
+/* The shadcn fallback applies only before a theme has been set. */
+:root:not([data-theme]) {
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
@@ -85,7 +86,7 @@
   --sidebar-ring: oklch(0.708 0 0);
 }
 
-.dark {
+:root.dark:not([data-theme]) {
   --background: oklch(0.145 0 0);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.205 0 0);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { Pin, Play, Square, Trash2 } from "lucide-react";
 import { bridge, type Now, type Read } from "@/bridge";
 import { Button } from "@/components/ui/button";
@@ -47,7 +47,10 @@ export function LibraryPage() {
         <ReadRow
           key={read.id}
           read={read}
+          details={readDetails(read)}
           now={now?.libraryId === read.id ? now : null}
+          onPlay={(from) => void bridge.libraryPlay(read.id, from)}
+          onStop={() => void bridge.stop()}
           onKeep={() => void bridge.libraryKeep(read.id, !read.kept).then(refresh)}
           onDelete={() => void bridge.libraryDelete(read.id).then(refresh)}
         />
@@ -56,18 +59,7 @@ export function LibraryPage() {
   );
 }
 
-function ReadRow({
-  read,
-  now,
-  onKeep,
-  onDelete,
-}: {
-  read: Read;
-  now: Now | null;
-  onKeep: () => void;
-  onDelete: () => void;
-}) {
-  const [seeking, setSeeking] = useState<number | null>(null);
+function readDetails(read: Read) {
   const when = new Date(read.created * 1000).toLocaleString(undefined, {
     dateStyle: "medium",
     timeStyle: "short",
@@ -77,6 +69,28 @@ function ReadRow({
     : read.error
       ? `Couldn't save: ${read.error}`
       : `Saving ${read.ready} of ${read.pieces}`;
+  return [state, read.source.app, read.voice, when].filter(Boolean).join(" · ");
+}
+
+export function ReadRow({
+  read,
+  details,
+  now,
+  onPlay,
+  onStop,
+  onKeep,
+  onDelete,
+}: {
+  read: Pick<Read, "title" | "pieces"> & Partial<Pick<Read, "saving" | "kept">>;
+  details: string;
+  now: Now | null;
+  onPlay: (from: number) => void;
+  onStop: () => void;
+  onKeep?: () => void;
+  onDelete?: () => void;
+}) {
+  const [seeking, setSeeking] = useState<number | null>(null);
+  const sentenceLabel = useId();
 
   return (
     <li className="group flex flex-col gap-2 py-3">
@@ -84,17 +98,15 @@ function ReadRow({
         <Button
           variant="ghost"
           size="icon-sm"
-          aria-label={now ? "Stop" : "Play"}
+          aria-label={`${now ? "Stop" : "Play"} ${read.title}`}
           disabled={read.saving}
-          onClick={() => void (now ? bridge.stop() : bridge.libraryPlay(read.id, 0))}
+          onClick={now ? onStop : () => onPlay(0)}
         >
           {now ? <Square /> : <Play />}
         </Button>
         <div className="min-w-0 flex-1">
           <p className="truncate">{read.title}</p>
-          <p className="truncate text-xs text-muted-foreground">
-            {[state, read.source.app, read.voice, when].filter(Boolean).join(" · ")}
-          </p>
+          <p className="truncate text-xs text-muted-foreground">{details}</p>
         </div>
         {read.kept && (
           <Button
@@ -107,30 +119,39 @@ function ReadRow({
             <Pin className="fill-current" />
           </Button>
         )}
-        <div className="flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-          {!read.kept && (
-            <Button variant="ghost" size="icon-sm" aria-label="Keep" onClick={onKeep}>
-              <Pin />
-            </Button>
-          )}
-          <Button variant="ghost" size="icon-sm" aria-label="Delete" onClick={onDelete}>
-            <Trash2 />
-          </Button>
-        </div>
+        {(onKeep || onDelete) && (
+          <div className="flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+            {onKeep && !read.kept && (
+              <Button variant="ghost" size="icon-sm" aria-label="Keep" onClick={onKeep}>
+                <Pin />
+              </Button>
+            )}
+            {onDelete && (
+              <Button variant="ghost" size="icon-sm" aria-label="Delete" onClick={onDelete}>
+                <Trash2 />
+              </Button>
+            )}
+          </div>
+        )}
       </div>
       {now && read.pieces > 1 && (
-        <Slider
-          aria-label="Sentence"
-          min={0}
-          max={read.pieces - 1}
-          step={1}
-          value={seeking ?? now.piece}
-          onValueChange={(piece) => setSeeking(piece as number)}
-          onValueCommitted={(piece) => {
-            setSeeking(null);
-            void bridge.libraryPlay(read.id, piece as number);
-          }}
-        />
+        <>
+          <span id={sentenceLabel} className="sr-only">
+            Sentence
+          </span>
+          <Slider
+            aria-labelledby={sentenceLabel}
+            min={0}
+            max={read.pieces - 1}
+            step={1}
+            value={[seeking ?? now.piece]}
+            onValueChange={(value) => setSeeking((value as readonly number[])[0])}
+            onValueCommitted={(value) => {
+              setSeeking(null);
+              onPlay((value as readonly number[])[0]);
+            }}
+          />
+        </>
       )}
     </li>
   );

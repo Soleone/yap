@@ -1,0 +1,21 @@
+[
+  {
+    "id": 1,
+    "title": "A walk before the rain",
+    "source": "Field notes",
+    "sentences": [
+      "Take the path behind the old greenhouse while the sky is still clear.",
+      "At the footbridge, stop and listen for the water under the boards.",
+      "On your way back, check whether the first daffodils have opened."
+    ]
+  },
+  {
+    "id": 2,
+    "title": "The market opens at nine",
+    "source": "Weekend plans",
+    "sentences": [
+      "The market opens at nine, and the bread stall sells out before lunch.",
+      "Bring a canvas bag and meet at the clock on the square."
+    ]
+  }
+]

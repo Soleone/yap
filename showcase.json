@@ -1,0 +1,42 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Soleone/showcase/main/schema/showcase.schema.json",
+  "title": "Yap",
+  "pitch": "Listen to selected text, files, or terminal output, and replay anything Yap has read.",
+  "description": "Yap runs its voice model on your computer and saves each spoken sentence to disk. A tray app for Windows with a command you can pipe text into.",
+  "kind": "desktop-app",
+  "stage": "product",
+  "year": 2026,
+  "repo": "https://github.com/Soleone/yap",
+  "brand": { "icon": "public/favicon.svg" },
+  "media": {
+    "motion": "docs/media/demo.webp",
+    "capture": "pnpm media:capture"
+  },
+  "demo": {
+    "strategy": "replay",
+    "local": "pnpm demo",
+    "externals": [
+      {
+        "name": "Phonon voice model",
+        "type": "model",
+        "seam": "Bundled audio at the browser playback boundary",
+        "standIn": "replay",
+        "note": "The browser replays audio generated with Phonon; it does not read new text."
+      },
+      {
+        "name": "Local library",
+        "type": "data",
+        "seam": "Example reads in the shared library row",
+        "standIn": "canned",
+        "note": "The library shows two fictional examples, not anyone's reading history."
+      },
+      {
+        "name": "Desktop integration",
+        "type": "app",
+        "seam": "Browser entry uses the library and subtitles without Tauri",
+        "standIn": "omitted",
+        "note": "The tray, CLI, selection hotkey, model downloads, and personal library are available only in the desktop app."
+      }
+    ]
+  }
+}

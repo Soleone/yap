@@ -41,10 +41,12 @@ export function PopupCard({
   now,
   onPause,
   onStop,
+  showControls = false,
 }: {
   now: Now;
   onPause: () => void;
   onStop: () => void;
+  showControls?: boolean;
 }) {
   const words = now.text.split(" ");
   const spoken = spokenWords(words, now);
@@ -76,7 +78,7 @@ export function PopupCard({
       <div
         className={cn(
           "flex gap-0.5 transition-opacity",
-          !now.paused && "opacity-0 group-hover:opacity-100",
+          !showControls && !now.paused && "opacity-0 group-hover:opacity-100",
         )}
       >
         <Button

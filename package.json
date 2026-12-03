@@ -6,6 +6,9 @@
   "scripts": {
     "dev": "tauri dev",
     "dev:web": "vp dev",
+    "demo": "vp dev --host 127.0.0.1 --port 4314 --strictPort",
+    "media:audio": "node scripts/record-demo-audio.mjs",
+    "media:capture": "pnpm build && node scripts/capture-demo.mjs",
     "build": "tsc -b && vp build",
     "build:tauri": "tauri build",
     "lint": "vp lint",
@@ -33,6 +36,7 @@
   "devDependencies": {
     "@release-it/conventional-changelog": "^12.0.2",
     "@shadcn/lint": "^0.2.5",
+    "@soleone/showcase": "0.4.0",
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2.12.4",
     "@types/node": "^24.19.2",
