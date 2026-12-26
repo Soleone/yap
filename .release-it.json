@@ -5,7 +5,7 @@
     "requireBranch": "main",
     "commitMessage": "chore(release): v${version}",
     "tagName": "v${version}",
-    "tagAnnotation": "Yap ${version}"
+    "tagAnnotation": "${name} ${version}"
   },
   "npm": { "publish": false, "versionArgs": ["--force"] },
   "github": { "release": false },

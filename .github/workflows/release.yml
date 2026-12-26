@@ -1,3 +1,4 @@
+# Owned by kit: change it there (tauri/), then copy it back. kit check compares the two.
 name: Release
 
 on:
@@ -22,8 +23,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
-        with:
-          version: 12.21.0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -36,6 +35,7 @@ jobs:
           workspaces: src-tauri -> target
       - run: pnpm install --frozen-lockfile
       - run: pnpm vp check
+      - run: pnpm vp test run --passWithNoTests
       - run: cargo test --manifest-path src-tauri/Cargo.toml
       - name: Build the installer and its update signature
         run: pnpm build:tauri --config src-tauri/tauri.release.conf.json
@@ -48,5 +48,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG" --verify-tag --title "Yap ${TAG#v}" --notes-file release-assets/notes.md \
+          name="$(node -p "require('./src-tauri/tauri.conf.json').productName")"
+          gh release create "$TAG" --verify-tag --title "$name ${TAG#v}" --notes-file release-assets/notes.md \
             release-assets/*.exe release-assets/latest.json

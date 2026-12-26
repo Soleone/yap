@@ -1,18 +1,25 @@
 // Stages the Windows installer for a GitHub release and writes latest.json, the manifest the
 // in-app updater reads. Run by .github/workflows/release.yml after a signed build.
+// Owned by kit: change it there (tauri/), then copy it back. kit check compares the two.
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
 const root = path.resolve(import.meta.dirname, "..");
 const { version } = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+const { productName } = JSON.parse(
+  readFileSync(path.join(root, "src-tauri/tauri.conf.json"), "utf8"),
+);
 const [tag, output] = process.argv.slice(2);
 if (tag !== `v${version}`) throw new Error(`Tag ${tag} doesn't match package.json ${version}.`);
 const repository = process.env.GITHUB_REPOSITORY;
 if (!repository) throw new Error("Set GITHUB_REPOSITORY to owner/repository.");
 
-const source = path.join(root, `src-tauri/target/release/bundle/nsis/Yap_${version}_x64-setup.exe`);
-const name = `Yap-${version}-Windows-x64-setup.exe`;
+const source = path.join(
+  root,
+  `src-tauri/target/release/bundle/nsis/${productName}_${version}_x64-setup.exe`,
+);
+const name = `${productName.replaceAll(" ", "-")}-${version}-Windows-x64-setup.exe`;
 mkdirSync(output, { recursive: true });
 copyFileSync(source, path.join(output, name));
 
