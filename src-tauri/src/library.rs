@@ -10,12 +10,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// A read's title is its first words.
 const TITLE_WORDS: usize = 12;
 
-/// Columns added since the first library; a library from before gets them when it opens.
-const ADDED_COLUMNS: &[&str] = &[
-  "kept integer not null default 0",
-  "saving integer not null default 0",
-  "error text not null default ''",
-  "used integer not null default 0",
+/// Current SQLite schema version stored in `PRAGMA user_version`.
+const SCHEMA_VERSION: i64 = 1;
+
+/// Columns added since the first library; pre-versioned databases get any they are missing on open.
+const ADDED_COLUMNS: &[(&str, &str)] = &[
+  ("kept", "integer not null default 0"),
+  ("saving", "integer not null default 0"),
+  ("error", "text not null default ''"),
+  ("used", "integer not null default 0"),
 ];
 
 pub struct Library {
@@ -62,32 +65,12 @@ impl Library {
   pub fn open(dir: &Path) -> Result<Library, String> {
     let pieces = dir.join("pieces");
     std::fs::create_dir_all(&pieces).map_err(|error| error.to_string())?;
-    let db = Connection::open(dir.join("library.db")).map_err(|error| error.to_string())?;
-    db.execute_batch(
-      "create table if not exists reads (
-        id integer primary key,
-        created integer not null,
-        title text not null,
-        text text not null,
-        source_app text not null,
-        source_title text not null,
-        source_url text not null,
-        model text not null,
-        language text not null,
-        voice text not null,
-        speed real not null,
-        pieces text not null
-      )",
-    )
-    .map_err(|error| error.to_string())?;
-    for column in ADDED_COLUMNS {
-      // Fails once the column exists, which is every open after the first.
-      db.execute(&format!("alter table reads add column {column}"), []).ok();
-    }
-    // Reads from before `used` count from when they were made.
-    db.execute("update reads set used = created where used = 0", []).map_err(|error| error.to_string())?;
+    let mut db = Connection::open(dir.join("library.db")).map_err(|error| error.to_string())?;
+    db.execute_batch("pragma journal_mode = wal; pragma busy_timeout = 5000;").map_err(|error| error.to_string())?;
+    migrate(&mut db)?;
     // A failed save is tried again after a restart.
     db.execute("update reads set error = '' where saving = 1", []).map_err(|error| error.to_string())?;
+    clean_orphans(&db, &pieces)?;
     Ok(Library { db: Mutex::new(db), pieces })
   }
 
@@ -258,14 +241,7 @@ impl Library {
       .query_row("select pieces from reads where id = ?1", [id], |row| row.get(0))
       .map_err(|error| error.to_string())?;
     db.execute("delete from reads where id = ?1", [id]).map_err(|error| error.to_string())?;
-    let mut query = db.prepare("select pieces from reads").map_err(|error| error.to_string())?;
-    let kept: HashSet<String> = query
-      .query_map([], |row| row.get::<_, String>(0))
-      .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
-      .map_err(|error| error.to_string())?
-      .iter()
-      .flat_map(|pieces| pieces.split(' ').map(str::to_string))
-      .collect();
+    let kept = referenced_pieces(&db)?;
     for hash in pieces.split(' ').filter(|hash| !hash.is_empty() && !kept.contains(*hash)) {
       std::fs::remove_file(self.piece_path(hash)).ok();
     }
@@ -304,6 +280,84 @@ impl Library {
     write().map_err(|error| error.to_string())?;
     std::fs::rename(&partial, &path).map_err(|error| error.to_string())
   }
+}
+
+fn migrate(db: &mut Connection) -> Result<(), String> {
+  let version: i64 = db.query_row("pragma user_version", [], |row| row.get(0)).map_err(|error| error.to_string())?;
+  if version >= SCHEMA_VERSION {
+    return Ok(());
+  }
+  let tx = db.transaction().map_err(|error| error.to_string())?;
+  if version < 1 {
+    tx.execute_batch(
+      "create table if not exists reads (
+        id integer primary key,
+        created integer not null,
+        title text not null,
+        text text not null,
+        source_app text not null,
+        source_title text not null,
+        source_url text not null,
+        model text not null,
+        language text not null,
+        voice text not null,
+        speed real not null,
+        pieces text not null,
+        kept integer not null default 0,
+        saving integer not null default 0,
+        error text not null default '',
+        used integer not null default 0
+      )",
+    )
+    .map_err(|error| error.to_string())?;
+    let columns: HashSet<String> = {
+      let mut query = tx.prepare("pragma table_info(reads)").map_err(|error| error.to_string())?;
+      query
+        .query_map([], |row| row.get::<_, String>(1))
+        .and_then(|rows| rows.collect())
+        .map_err(|error| error.to_string())?
+    };
+    for (name, definition) in ADDED_COLUMNS {
+      if !columns.contains(*name) {
+        tx.execute(&format!("alter table reads add column {name} {definition}"), [])
+          .map_err(|error| error.to_string())?;
+      }
+    }
+    // Reads from before `used` count from when they were made.
+    tx.execute("update reads set used = created where used = 0", []).map_err(|error| error.to_string())?;
+  }
+  tx.pragma_update(None, "user_version", SCHEMA_VERSION).map_err(|error| error.to_string())?;
+  tx.commit().map_err(|error| error.to_string())
+}
+
+fn referenced_pieces(db: &Connection) -> Result<HashSet<String>, String> {
+  let mut query = db.prepare("select pieces from reads").map_err(|error| error.to_string())?;
+  let rows: Vec<String> = query
+    .query_map([], |row| row.get::<_, String>(0))
+    .and_then(|rows| rows.collect())
+    .map_err(|error| error.to_string())?;
+  Ok(rows.iter().flat_map(|pieces| pieces.split(' ').filter(|hash| !hash.is_empty()).map(str::to_string)).collect())
+}
+
+/// Removes unreferenced `.wav` files and leftover `.partial` files on startup, when no read is writing.
+fn clean_orphans(db: &Connection, pieces: &Path) -> Result<(), String> {
+  let referenced = referenced_pieces(db)?;
+  let entries = std::fs::read_dir(pieces).map_err(|error| error.to_string())?;
+  for entry in entries.flatten() {
+    if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+      continue;
+    }
+    let path = entry.path();
+    let is_orphan = match path.extension().and_then(|ext| ext.to_str()) {
+      Some("partial") => true,
+      Some("wav") => path.file_stem().and_then(|stem| stem.to_str()).is_none_or(|hash| !referenced.contains(hash)),
+      _ => false,
+    };
+    if is_orphan {
+      std::fs::remove_file(path).ok();
+    }
+  }
+  Ok(())
 }
 
 fn now() -> i64 {
@@ -397,6 +451,135 @@ mod tests {
     // A failed save is tried again once the library opens again.
     let library = Library::open(&dir).unwrap();
     assert_eq!(library.next_saving().unwrap().map(|(id, ..)| id), Some(first));
+    drop(library);
+    std::fs::remove_dir_all(dir).ok();
+  }
+
+  #[test]
+  fn library_open_sets_wal_busy_timeout_and_user_version() {
+    let dir = std::env::temp_dir().join(format!("yap-library-test-pragmas-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    let library = Library::open(&dir).unwrap();
+    let db = library.db();
+    let journal: String = db.query_row("pragma journal_mode", [], |row| row.get(0)).unwrap();
+    let timeout: i64 = db.query_row("pragma busy_timeout", [], |row| row.get(0)).unwrap();
+    let version: i64 = db.query_row("pragma user_version", [], |row| row.get(0)).unwrap();
+    assert_eq!(journal.to_ascii_lowercase(), "wal");
+    assert_eq!(timeout, 5000);
+    assert_eq!(version, SCHEMA_VERSION);
+    drop(db);
+    drop(library);
+    std::fs::remove_dir_all(dir).ok();
+  }
+
+  #[test]
+  fn library_open_migrates_pre_versioned_schemas() {
+    let dir = std::env::temp_dir().join(format!("yap-library-test-migrate-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+
+    // Original schema with none of the added columns and user_version == 0.
+    let original = dir.join("original");
+    std::fs::create_dir_all(&original).unwrap();
+    {
+      let db = Connection::open(original.join("library.db")).unwrap();
+      db.execute_batch(
+        "create table reads (
+          id integer primary key,
+          created integer not null,
+          title text not null,
+          text text not null,
+          source_app text not null,
+          source_title text not null,
+          source_url text not null,
+          model text not null,
+          language text not null,
+          voice text not null,
+          speed real not null,
+          pieces text not null
+        );
+        insert into reads (created, title, text, source_app, source_title, source_url, model, language, voice, speed, pieces)
+        values (1700000000, 'old', 'old', '', '', '', 'm', 'en', 'Miles', 1.0, '');",
+      )
+      .unwrap();
+    }
+    let library = Library::open(&original).unwrap();
+    let reads = library.list().unwrap();
+    assert_eq!(reads.len(), 1);
+    assert!(!reads[0].kept && !reads[0].saving && reads[0].error.is_empty());
+    let (used, version): (i64, i64) = {
+      let db = library.db();
+      (
+        db.query_row("select used from reads where id = ?1", [reads[0].id], |row| row.get(0)).unwrap(),
+        db.query_row("pragma user_version", [], |row| row.get(0)).unwrap(),
+      )
+    };
+    assert_eq!(used, 1700000000);
+    assert_eq!(version, SCHEMA_VERSION);
+    drop(library);
+
+    // Pre-versioned database that already has some of the added columns.
+    let partial = dir.join("partial");
+    std::fs::create_dir_all(&partial).unwrap();
+    {
+      let db = Connection::open(partial.join("library.db")).unwrap();
+      db.execute_batch(
+        "create table reads (
+          id integer primary key,
+          created integer not null,
+          title text not null,
+          text text not null,
+          source_app text not null,
+          source_title text not null,
+          source_url text not null,
+          model text not null,
+          language text not null,
+          voice text not null,
+          speed real not null,
+          pieces text not null,
+          kept integer not null default 0,
+          saving integer not null default 0
+        );
+        insert into reads (created, title, text, source_app, source_title, source_url, model, language, voice, speed, pieces, kept, saving)
+        values (1700000100, 'kept', 'kept', '', '', '', 'm', 'en', 'Miles', 1.0, '', 1, 0);",
+      )
+      .unwrap();
+    }
+    let library = Library::open(&partial).unwrap();
+    let reads = library.list().unwrap();
+    assert_eq!(reads.len(), 1);
+    assert!(reads[0].kept);
+    let used: i64 =
+      library.db().query_row("select used from reads where id = ?1", [reads[0].id], |row| row.get(0)).unwrap();
+    assert_eq!(used, 1700000100);
+    drop(library);
+    // Re-opening an already-migrated database succeeds.
+    assert_eq!(Library::open(&partial).unwrap().list().unwrap().len(), 1);
+    std::fs::remove_dir_all(dir).ok();
+  }
+
+  #[test]
+  fn library_open_cleans_orphan_pieces_and_keeps_referenced() {
+    let dir = std::env::temp_dir().join(format!("yap-library-test-orphans-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    let library = Library::open(&dir).unwrap();
+    for hash in ["kept", "saving", "orphan"] {
+      library.write_piece(hash, &[0.0; 10]).unwrap();
+    }
+    let sound = Sound { model: "m".into(), language: "en".into(), voice: "Miles".into(), speed: 1.0 };
+    library.add("one", &Source::default(), &sound, &["kept".into()], false).unwrap();
+    library.add("two", &Source::default(), &sound, &["saving".into()], true).unwrap();
+    let partial = dir.join("pieces").join("stale.partial");
+    let unrelated = dir.join("pieces").join("note.txt");
+    std::fs::write(&partial, b"half").unwrap();
+    std::fs::write(&unrelated, b"keep").unwrap();
+    drop(library);
+
+    let library = Library::open(&dir).unwrap();
+    assert!(library.piece_path("kept").exists());
+    assert!(library.piece_path("saving").exists());
+    assert!(!library.piece_path("orphan").exists());
+    assert!(!partial.exists());
+    assert!(unrelated.exists());
     drop(library);
     std::fs::remove_dir_all(dir).ok();
   }
