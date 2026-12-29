@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.4](https://github.com/Soleone/yap/compare/v0.2.3...v0.2.4) (2026-12-29)
+
+### Features
+
+* showcase Yap with a browser replay ([7bf98c9](https://github.com/Soleone/yap/commit/7bf98c9ebf8889e536468df34c48dcfa3fd453de))
+
+### Bug Fixes
+
+* **library:** enable WAL, versioned migrations, and orphan piece cleanup ([ba1a5b9](https://github.com/Soleone/yap/commit/ba1a5b952b2b5e55cb37e68254b009a6166f8f61))
+
 ## [0.2.3](https://github.com/Soleone/yap/compare/v0.2.2...v0.2.3) (2026-11-23)
 
 ### Bug Fixes
